@@ -12,7 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 RUN python -m pip install --no-cache-dir --index-url "$PIP_INDEX_URL" \
       numpy==1.26.4 safetensors==0.8.0 sentencepiece pillow pybind11 ninja \
-      nvidia-cutlass-dsl==4.5.1 quack-kernels==0.4.1 huggingface-hub modelscope==1.40.0 modelscope-hub==0.4.2 requests \
+      nvidia-cutlass-dsl==4.5.1 quack-kernels==0.4.1 huggingface-hub modelscope==1.40.0 modelscope-hub==0.4.2 requests websockets msgpack \
     && python -m pip uninstall -y torchao
 WORKDIR /opt/FlashRT
 COPY CMakeLists.txt ./

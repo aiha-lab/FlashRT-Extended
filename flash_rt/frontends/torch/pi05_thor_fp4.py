@@ -18,7 +18,7 @@ Usage:
 from __future__ import annotations
 
 import logging
-from typing import Iterable
+from typing import Iterable, Optional
 
 import torch
 
@@ -103,7 +103,8 @@ class Pi05TorchFrontendThorFP4(Pi05TorchFrontendThor):
                  use_fp4_encoder_attn: bool = False,
                  use_fp4_encoder_attn_qkv: bool = False,
                  use_fp4_siglip_ffn: bool = False,
-                 fp4_siglip_layers: Iterable[int] = None):
+                 fp4_siglip_layers: Iterable[int] = None,
+                 action_horizon: Optional[int] = None):
         if use_fp4_decoder and not use_fp8:
             raise ValueError(
                 "use_fp4_decoder=True requires the FP8 Thor encoder path")
@@ -120,7 +121,8 @@ class Pi05TorchFrontendThorFP4(Pi05TorchFrontendThor):
                          use_fp8=use_fp8,
                          state_prompt_mode=state_prompt_mode,
                          state_prompt_fixed_max_len=state_prompt_fixed_max_len,
-                         use_fa4=use_fa4)
+                         use_fa4=use_fa4,
+                         action_horizon=action_horizon)
 
         self.use_fp4_encoder_ffn = bool(use_fp4_encoder_ffn)
         self.use_fp4_decoder = bool(use_fp4_decoder)
@@ -1551,6 +1553,7 @@ class Pi05TorchFrontendThorFP4Optimized(Pi05TorchFrontendThor):
         use_fp4_encoder_attn_qkv: bool = False,
         use_fp4_siglip_ffn: bool = False,
         fp4_siglip_layers: Iterable[int] = None,
+        action_horizon: Optional[int] = None,
     ):
         global fvk_optimized, fp4_optimized
         from flash_rt.models.pi05.thor_kernels import (
@@ -1577,6 +1580,7 @@ class Pi05TorchFrontendThorFP4Optimized(Pi05TorchFrontendThor):
             state_prompt_mode=state_prompt_mode,
             state_prompt_fixed_max_len=state_prompt_fixed_max_len,
             use_fa4=use_fa4,
+            action_horizon=action_horizon
         )
         self.use_fp4_encoder_ffn = bool(use_fp4_encoder_ffn)
         self.use_fp4_decoder = bool(use_fp4_decoder)

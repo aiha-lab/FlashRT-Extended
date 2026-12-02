@@ -270,10 +270,10 @@ def decoder_forward_fp4(ctx, fvk, fvk_fp4, bufs, weights, dims, stream=0, *,
     enc_seq = int(dims['enc_seq'])
     total_keys = int(dims['total_keys'])
     shape = (S, D, H, NH, HD, steps, layers)
-    expected = (10, 1024, 4096, 8, 256, 10, 18)
-    if shape != expected:
+    expected = (1024, 4096, 8, 256, 10, 18)
+    if shape[1:] != expected or S < 1:
         raise ValueError(
-            f"Pi0.5 Thor decoder FP4 requires shape {expected}, got {shape}")
+            f"Pi0.5 Thor decoder FP4 requires (S>=1, *{expected}), got {shape}")
     fixed_shape = bool(dims.get('fixed_shape', False))
     if fixed_shape and attn is None:
         raise ValueError("Pi0.5 Thor fixed_shape decoder requires attn backend")
