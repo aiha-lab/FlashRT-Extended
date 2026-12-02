@@ -74,18 +74,13 @@ cd /opt/FlashRT
 python -m serving.pi05_openpi_agent.tools.smoke_client --n 300
 ```
 
-호스트에서 rollout이 쓰는 클라이언트 라이브러리로 확인하려면 openpi venv에서
-`serving/pi05_openpi_agent/tools/smoke_client.py --use-openpi-client`를 실행합니다.
-
-## 5. rollout 클라이언트 연결
-
-호스트의 rollout은 기본값(`localhost:8000`)으로 그대로 접속합니다. 코드 수정은 필요 없습니다.
-
-> ⚠️ rollout은 실제 로봇 팔을 움직입니다. 테스트 목적이라면 rollout 대신 위의 `smoke_client`를 쓰세요.
-
 ## 프로토콜 요약 (openpi와 동일)
 
-- 연결 직후 서버가 metadata 프레임 1개를 보냄 (`action_horizon`, `cameras`, `precision` 등)
+- 연결 직후 서버가 metadata 프레임 1개를 보냄 (`action_horizon`, `action_dim`, `robot_action_dim`, `cameras`, `precision` 등)
 - 요청: msgpack-numpy `{"state": float[9] (deg), "images": {"cam_high": uint8[3,224,224], "cam_right_wrist": uint8[3,224,224]}, "prompt": str}`
-- 응답: `{"actions": float32[50, 32], "policy_timing": {...}, "server_timing": {"infer_ms", "e2e_ms"}}`. 로봇은 `actions[:, :9]`만 사용
+- 응답: `{"actions": float32[50, 32], "policy_timing": {...}, "server_timing": {"infer_ms", "e2e_ms"}}`
+
+### `actions` 사용 시 주의
+
+- 서버는 `actions`를 **잘라서 주지 않습니다**. 항상 모델 출력 그대로 `(50, 32)` float32가 옵니다.
 - 에러: traceback을 **text** 프레임으로 보낸 뒤 연결을 닫음(클라이언트는 예외를 내고 로봇을 hold). 서버는 새 연결을 계속 받음
