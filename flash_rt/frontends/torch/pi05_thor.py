@@ -6,7 +6,7 @@ Usage:
     pipe = Pi05TorchFrontendThor("/path/to/checkpoint", num_views=2)
     pipe.set_prompt("pick up the red cup")
     result = pipe.infer({"image": img1, "wrist_image": img2})
-    actions = result["actions"]  # (10, 7) numpy
+    actions = result["actions"]  # (Sa, 7) numpy
 """
 
 import ctypes
@@ -130,7 +130,7 @@ class Pi05TorchFrontendThor:
                  use_cuda_graph: bool = True, autotune: int = 3,
                  use_fp8: bool = True, state_prompt_mode: str = "exact",
                  state_prompt_fixed_max_len: Optional[int] = None,
-                 use_fa4: bool = False):
+                 use_fa4: bool = False, action_horizon: Optional[int] = None):
         """
         Args:
             autotune: CUDA Graph autotune trials per set_prompt().
@@ -138,6 +138,7 @@ class Pi05TorchFrontendThor:
                 Torch usually finds fast graph on trial 0-1.
         """
         checkpoint_dir = pathlib.Path(checkpoint_dir)
+        self._action_horizon = self._resolve_action_horizon(checkpoint_dir, action_horizon)
         _spm = os.environ.get("FLASHRT_PI05_STATE_PROMPT_MODE", state_prompt_mode)
         if _spm not in ("fixed", "exact"):
             raise ValueError(
@@ -238,6 +239,23 @@ class Pi05TorchFrontendThor:
         self._checkpoint_path = str(safetensors_path)
         self._load_weights(safetensors_path)
         logger.info("Pi05TorchFrontendThor initialised (num_views=%d)", num_views)
+
+    _DEFAULT_ACTION_HORIZON = 10
+
+    @classmethod
+    def _resolve_action_horizon(cls, checkpoint_dir, explicit):
+        """explicit > config.json['action_horizon'] > 10."""
+        if explicit is not None:
+            horizon = int(explicit)
+        else:
+            horizon = cls._DEFAULT_ACTION_HORIZON
+            cfg_path = pathlib.Path(checkpoint_dir) / "config.json"
+            if cfg_path.exists():
+                with open(cfg_path) as f:
+                    horizon = int(json.load(f).get("action_horizon", horizon))
+        if not 1 <= horizon <= 256:
+            raise ValueError(f"action_horizon must be in [1, 256], got {horizon}")
+        return horizon
 
     # -----------------------------------------------------------------------
     # norm_stats
@@ -442,13 +460,14 @@ class Pi05TorchFrontendThor:
         # diverging the prefix K/V and the action decision on borderline frames.
         inv_freq = 1.0 / (10000 ** (torch.arange(0, 256, 2, dtype=torch.float32, device='cuda') / 256))
         inv_freq = inv_freq.to(torch.bfloat16).to(torch.float32)
-        kp = inv_freq[None, :] * torch.arange(1200, device='cuda')[:, None].float()
+        rope_len = max(1200, Se_max + self._action_horizon)
+        kp = inv_freq[None, :] * torch.arange(rope_len, device='cuda')[:, None].float()
         self._kc_t = torch.cos(kp).to(fp16)
         self._ks_t = torch.sin(kp).to(fp16)
         self._enc_rope = torch.empty(Se_max, 256, dtype=fp16, device='cuda')
 
         # KV cache
-        Sa, Da, Ha, La = 10, 1024, 4096, 18
+        Sa, Da, Ha, La = self._action_horizon, 1024, 4096, 18
         self.Sa = Sa; self.Da = Da; self.Ha = Ha; self.La = La
         total_keys_max = Se_max + Sa
         self._Kc = torch.zeros(Le, total_keys_max, HDe, dtype=fp16, device='cuda')
@@ -994,13 +1013,12 @@ class Pi05TorchFrontendThor:
         self.latency_records.append(latency_ms)
 
         unnorm = unnormalize_actions(raw_actions, self.norm_stats)
-        robot_actions = unnorm[:, :LIBERO_ACTION_DIM]
         if debug:
             logger.info(
                 "CFG raw[0,:5]: %s, latency: %.1f ms (beta=%.2f)",
                 raw_actions[0, :5], latency_ms,
                 self._cfg_pipeline.cfg_beta)
-        return {"actions": robot_actions}
+        return {"actions": unnorm}
 
     def set_prompt(self, prompt_text, state=None):
         """Tokenize prompt, compute time conditioning, calibrate scales, capture graphs.
@@ -1232,7 +1250,7 @@ class Pi05TorchFrontendThor:
             # FP16 path: no calibration needed; populate dummy scales /
             # alpha so the enc/ae forward dicts stay shape-compatible
             # (the FP16 branches never read them).
-            self._enc_calib_scales = torch.zeros(self.Le * 4, dtype=torch.float32, device='cuda')
+            self._enc_scales = torch.zeros(self.Le * 4, dtype=torch.float32, device='cuda')
             self._enc_alpha_host = [1.0] * (self.Le * 4)
             self._ae_calib_scales = torch.zeros(self.steps * self.La * 4, dtype=torch.float32, device='cuda')
             logger.info("use_fp8=False — skipping FP8 calibration (FP16 baseline)")
@@ -1256,13 +1274,14 @@ class Pi05TorchFrontendThor:
     def _calibrate(self, Se):
         """Calibrate encoder + decoder FP8 activation scales."""
         Le = self.Le; La = self.La
+        calib_meta = {**_CALIBRATION_CACHE_METADATA, "chunk_size": int(self.Sa)}
         ae_scale_count = self.steps * La * 4
         total_keys = self.total_keys
 
         # Try cache first
         cached = load_calibration(self._checkpoint_path, Se)
         if (cached is not None
-                and cached.get("metadata") == _CALIBRATION_CACHE_METADATA
+                and cached.get("metadata") == calib_meta
                 and len(cached.get("enc_scales", [])) == Le * 4
                 and len(cached.get("ae_scales", [])) == ae_scale_count):
             self._enc_calib_scales = torch.tensor(
@@ -1413,7 +1432,7 @@ class Pi05TorchFrontendThor:
                 enc_alpha=self._enc_alpha_host,
                 ae_scales=self._ae_calib_scales.cpu().tolist(),
                 enc_w_scales=enc_ws,
-                metadata=_CALIBRATION_CACHE_METADATA,
+                metadata=calib_meta,
             )
         except Exception as e:
             logger.warning("Failed to save calibration cache: %s", e)
@@ -2483,7 +2502,7 @@ class Pi05TorchFrontendThor:
                                     ].float().cpu().numpy()
             unnorm = unnormalize_actions(raw, self.norm_stats)
             results.append(
-                {"actions": unnorm[:, :LIBERO_ACTION_DIM]})
+                {"actions": unnorm})
         return results
 
     # -----------------------------------------------------------------------
@@ -2559,7 +2578,7 @@ class Pi05TorchFrontendThor:
             observation: dict with 'image' and 'wrist_image' (or 'images' list).
                          Each image is (224,224,3) uint8 or float16 numpy.
         Returns:
-            {"actions": np.ndarray}  shape (Sa, LIBERO_ACTION_DIM)
+            {"actions": np.ndarray}  shape (Sa, 32)
         """
         if self._rl_config is not None:
             return self._infer_cfg(observation, debug)
@@ -2636,14 +2655,13 @@ class Pi05TorchFrontendThor:
         # ---- Post-process ----
         raw_actions = self._g_noise.float().cpu().numpy()
         unnorm = unnormalize_actions(raw_actions, self.norm_stats)
-        robot_actions = unnorm[:, :LIBERO_ACTION_DIM]
 
         if debug:
             logger.info("Raw actions[0,:5]: %s", raw_actions[0, :5])
-            logger.info("Robot actions[0]: %s", robot_actions[0])
+            logger.info("Robot actions[0]: %s", unnorm[0])
             logger.info("Latency: %.1f ms", latency_ms)
 
-        return {"actions": robot_actions}
+        return {"actions": unnorm}
 
     # -----------------------------------------------------------------------
     # Real-data recalibration (called once after first real image)

@@ -340,9 +340,9 @@ m.def("pi05_adarms_fp4_sfa_native_fp16",
           require_fp4_ptrs("pi05_adarms_fp4_sfa_native_fp16",
                            {{"x", x}, {"style", style}, {"packed", packed},
                             {"sfa", sfa}, {"gate", gate}}, shape);
-          require_fp4(seq_len == 10 && dim == 1024,
+          require_fp4(seq_len > 0 && dim == 1024,
                       "pi05_adarms_fp4_sfa_native_fp16",
-                      "the Pi0.5 decoder business shape is seq_len=10, dim=1024",
+                      "the Pi0.5 decoder business shape is seq_len > 0, dim=1024",
                       shape);
           flash_rt::fused_fp4::pi05_adarms_fp4_sfa_native_fp16(
               reinterpret_cast<const __half*>(x),
@@ -368,9 +368,9 @@ m.def("pi05_gate_res_adarms_fp4_sfa_native_fp16",
                             {"residual", residual}, {"style", style},
                             {"packed", packed}, {"sfa", sfa}, {"gate", gate}},
                            shape);
-          require_fp4(seq_len == 10 && dim == 1024,
+          require_fp4(seq_len > 0 && dim == 1024,
                       "pi05_gate_res_adarms_fp4_sfa_native_fp16",
-                      "the Pi0.5 decoder business shape is seq_len=10, dim=1024",
+                      "the Pi0.5 decoder business shape is seq_len > 0, dim=1024",
                       shape);
           flash_rt::fused_fp4::pi05_gate_res_adarms_fp4_sfa_native_fp16(
               reinterpret_cast<const __half*>(x),

@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 RUN python -m pip install --no-cache-dir --index-url "$PIP_INDEX_URL" \
       numpy==1.26.4 safetensors==0.8.0 sentencepiece pillow pybind11 ninja \
-      nvidia-cutlass-dsl==4.9.0 quack-kernels==0.6.5 huggingface-hub modelscope==1.40.0 modelscope-hub==0.4.2 requests \
+      nvidia-cutlass-dsl==4.9.0 quack-kernels==0.6.5 huggingface-hub modelscope==1.40.0 modelscope-hub==0.4.2 requests websockets msgpack \
     && python -m pip uninstall -y torchao \
     && python -c "import cudnn; print('cudnn frontend', cudnn.__version__)"
 # Upstream FlashAttention-4 (flash_attn/cute) under FlashRT's private package name flashrt_fa4.
