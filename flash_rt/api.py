@@ -362,6 +362,12 @@ def load_model(checkpoint, framework="torch", num_views=2, autotune=3,
                encoder_p1_combiner=None,
                encoder_down_variant=7,
                decoder_gate_up_variant=10,
+               siglip_l2_touch_fork=None,
+               siglip_attn=None,
+               encoder_l2_touch_pace=None,
+               encoder_l2_touch_depth=None,
+               decoder_l2_touch_pace=None,
+               decoder_l2_touch_depth=None,
                attention=None,
                fuse=None,
                compile_mode=None,
@@ -500,6 +506,15 @@ def load_model(checkpoint, framework="torch", num_views=2, autotune=3,
             ``use_fp4_decoder=True``, ``"lut_native"`` otherwise.
             ``"direct"``, ``"lut"`` and ``"epilogue"`` remain available for
             explicit A/B runs.
+        siglip_l2_touch_fork / siglip_attn / encoder_l2_touch_pace /
+            encoder_l2_touch_depth / decoder_l2_touch_pace /
+            decoder_l2_touch_depth: optional Pi0.5 Thor NVFP4 tunings, off
+            (frontend defaults) when ``None``. ``siglip_l2_touch_fork=1``
+            starts the vision L2 prefetch after the O GEMM instead of after
+            QKV; ``siglip_attn="cudnn"`` runs vision attention through cuDNN
+            SDPA instead of FA4 (not bit-identical); the pace (bytes per
+            prefetch step) and depth (stages) pairs tune the prefill and
+            action-head L2 prefetch (defaults 12288 / 16).
         encoder_down_variant: Cutlass NVFP4 encoder Down GEMM variant
             (production default ``7``).
         decoder_gate_up_variant: Cutlass NVFP4 decoder Gate+Up GEMM variant
@@ -1474,6 +1489,20 @@ def load_model(checkpoint, framework="torch", num_views=2, autotune=3,
             if "decoder_gate_up_variant" in sig.parameters:
                 kwargs["decoder_gate_up_variant"] = int(
                     decoder_gate_up_variant)
+
+    # Optional Pi0.5 Thor NVFP4 tunings. None keeps the frontend default; a
+    # frontend that does not declare the option is an error, not a silent no-op.
+    for name, value in (("siglip_l2_touch_fork", siglip_l2_touch_fork),
+                        ("siglip_attn", siglip_attn),
+                        ("encoder_l2_touch_pace", encoder_l2_touch_pace),
+                        ("encoder_l2_touch_depth", encoder_l2_touch_depth),
+                        ("decoder_l2_touch_pace", decoder_l2_touch_pace),
+                        ("decoder_l2_touch_depth", decoder_l2_touch_depth)):
+        if value is None:
+            continue
+        if name not in sig.parameters:
+            raise ValueError(f"{name} is not supported by {pipe_cls.__name__}")
+        kwargs[name] = value
 
     pipe = pipe_cls(checkpoint, **kwargs)
 

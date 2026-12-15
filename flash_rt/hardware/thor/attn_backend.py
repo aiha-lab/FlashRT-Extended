@@ -70,7 +70,8 @@ class ThorFlashAttnBackend(AttentionBackendBase):
                  siglip_slots: dict, encoder_slots: dict,
                  decoder_slots: dict,
                  fixed_control: Optional[dict] = None,
-                 use_fa4: bool = False) -> None:
+                 use_fa4: bool = False,
+                 siglip_cudnn: bool = False) -> None:
         """
         Args:
             spec: AttentionSpec with exactly the sites
@@ -100,6 +101,10 @@ class ThorFlashAttnBackend(AttentionBackendBase):
             use_fa4: explicitly require FA4 for SigLIP and encoder attention.
                 Construction fails if FA4 is unavailable. Decoder attention
                 remains on the lower-overhead fvk kernel.
+            siglip_cudnn: run the SigLIP (vision) attention through cuDNN
+                SDPA instead of FA4 / fmha. Same input and output buffers;
+                outputs are not bit-identical to FA4. Encoder and decoder
+                attention are unaffected.
 
         Invariants enforced:
             * spec has the three expected sites with correct layer counts.
@@ -130,6 +135,7 @@ class ThorFlashAttnBackend(AttentionBackendBase):
                 raise RuntimeError(
                     "Pi0.5 use_fa4=True requires an active Thor FA4 runtime: "
                     f"{fa4_backend.status()}")
+        self._siglip_cudnn = bool(siglip_cudnn)
         self._slots = {
             "siglip":  dict(siglip_slots),
             "encoder": dict(encoder_slots),
@@ -151,6 +157,13 @@ class ThorFlashAttnBackend(AttentionBackendBase):
             raise ValueError(
                 f"siglip_slots['D']={self._slots['siglip']['D']} does not "
                 f"match spec (num_q_heads*head_dim = {exp_D})")
+        if self._siglip_cudnn:
+            # Build the plan now: construction happens before graph capture.
+            from flash_rt.hardware.thor import cudnn_sdpa
+
+            cudnn_sdpa.vision_sdpa(
+                sig.batch_axis, sig.max_q_seq, sig.num_q_heads, sig.head_dim,
+                3 * exp_D)
 
         # Precompute per-layer KV pointers for encoder/decoder.
         # Both sites share the same Kc/Vc base and layer_stride
@@ -373,7 +386,15 @@ class ThorFlashAttnBackend(AttentionBackendBase):
             Q = int(s["qkv"])
             K = Q + D * 2
             V = Q + 2 * D * 2
-            if self._use_fa4:
+            if self._siglip_cudnn:
+                if kv_seq != q_seq:
+                    raise RuntimeError(
+                        "siglip_cudnn supports vision self-attention only")
+                from flash_rt.hardware.thor import cudnn_sdpa
+
+                cudnn_sdpa.vision_sdpa(nv, q_seq, NH, HD, stride)(
+                    Q, K, V, int(s["O"]), int(stream))
+            elif self._use_fa4:
                 tensor_strides = (q_seq * stride, stride, HD, 1)
                 q_tensor = _fp16_tensor_from_ptr(
                     Q, (nv, q_seq, NH, HD), tensor_strides)

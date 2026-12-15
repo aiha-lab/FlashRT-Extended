@@ -6,14 +6,27 @@ ARG BUILD_JOBS=2
 ARG PIP_INDEX_URL=https://pypi.org/simple
 LABEL org.opencontainers.image.title="FlashRT Thor"
 LABEL org.opencontainers.image.source="https://github.com/flashrt-project/FlashRT"
-ENV CUTE_DSL_ARCH=sm_101a
+# cutlass-dsl 4.9 NVVM rejects the sm_101a alias; fa4_backend keeps a preset value.
+ENV CUTE_DSL_ARCH=sm_110a
 RUN apt-get update && apt-get install -y --no-install-recommends \
       git cmake ninja-build ffmpeg libglib2.0-0 libgl1 curl \
     && rm -rf /var/lib/apt/lists/*
 RUN python -m pip install --no-cache-dir --index-url "$PIP_INDEX_URL" \
       numpy==1.26.4 safetensors==0.8.0 sentencepiece pillow pybind11 ninja \
-      nvidia-cutlass-dsl==4.5.1 quack-kernels==0.4.1 huggingface-hub modelscope==1.40.0 modelscope-hub==0.4.2 requests \
-    && python -m pip uninstall -y torchao
+      nvidia-cutlass-dsl==4.9.0 quack-kernels==0.6.5 huggingface-hub modelscope==1.40.0 modelscope-hub==0.4.2 requests \
+    && python -m pip uninstall -y torchao \
+    && python -c "import cudnn; print('cudnn frontend', cudnn.__version__)"
+# Upstream FlashAttention-4 (flash_attn/cute) under FlashRT's private package name flashrt_fa4.
+ARG FA4_REF=0ec99dcc0c12
+RUN git clone --filter=blob:none https://github.com/Dao-AILab/flash-attention.git /tmp/fa \
+    && git -C /tmp/fa checkout ${FA4_REF} \
+    && mkdir -p /opt/fa4_upstream/flashrt_fa4 \
+    && cp -r /tmp/fa/flash_attn/cute /opt/fa4_upstream/flashrt_fa4/cute \
+    && touch /opt/fa4_upstream/flashrt_fa4/__init__.py \
+    && grep -rl 'flash_attn\.cute' /opt/fa4_upstream | xargs sed -i 's/flash_attn\.cute/flashrt_fa4.cute/g' \
+    && printf 'from flashrt_fa4.cute.interface import _flash_attn_fwd  # noqa: F401\n' \
+         > /opt/fa4_upstream/flashrt_fa4/cute/interface_fwd_sm100.py \
+    && rm -rf /tmp/fa
 WORKDIR /opt/FlashRT
 COPY CMakeLists.txt ./
 COPY csrc/ csrc/
@@ -42,7 +55,7 @@ RUN --mount=type=bind,from=tokenizer_cache,target=/tokenizer-cache \
        fi
 RUN mkdir -p /root/.cache/openpi/big_vision && cp /opt/tokenizer/paligemma_tokenizer.model /root/.cache/openpi/big_vision/paligemma_tokenizer.model
 ENV FLASH_RT_PALIGEMMA_TOKENIZER=/opt/tokenizer/paligemma_tokenizer.model
-ENV LINGBOT_FA4_SRC=/opt/FlashRT/csrc/attention/flash_attn_4_src
+ENV LINGBOT_FA4_SRC=/opt/fa4_upstream
 ENV PYTHONPATH=/opt/FlashRT
 CMD ["bash"]
 ARG SOURCE_REVISION=unknown

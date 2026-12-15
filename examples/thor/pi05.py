@@ -7,18 +7,36 @@ import numpy as np
 from _validation import metrics, save_report
 
 
+# Optional tunings (fp4 mode), each a set of load_model overrides. Off = baseline.
+OPTS = {
+    "sigfork": dict(siglip_l2_touch_fork=1),          # vision L2 prefetch forks after the O GEMM
+    "cudnn": dict(siglip_attn="cudnn"),               # vision attention through cuDNN SDPA
+    "dn49": dict(encoder_down_variant=49),            # prefill FFN down GEMM variant 49
+    "encl2": dict(encoder_l2_touch_pace=32768, encoder_l2_touch_depth=4),   # prefill L2 prefetch
+    "decl2": dict(decoder_l2_touch_pace=32768, decoder_l2_touch_depth=4),   # action head L2 prefetch
+}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", required=True)
-    parser.add_argument("--mode", choices=("reference", "fp8", "fp4"), default="fp4")
+    parser.add_argument("--mode", choices=("reference", "fp16", "fp8", "fp4"), default="fp4")
     parser.add_argument("--input", type=Path, default=Path(__file__).parent / "assets/pi05_libero.npz")
     parser.add_argument("--reference", type=Path)
     parser.add_argument("--output", type=Path, default=Path("results/pi05.npz"))
     parser.add_argument("--warmup", type=int, default=20)
     parser.add_argument("--iters", type=int, default=100)
+    parser.add_argument("--opt", default="",
+                        help="fp4 mode only: comma list of optional tunings to switch on, or 'all'. "
+                             "Default (empty) is the baseline. Names: " + ", ".join(OPTS))
     args = parser.parse_args()
     if args.warmup < 0 or args.iters < 1:
         parser.error("warmup must be nonnegative and iters must be positive")
+    opts = list(OPTS) if args.opt == "all" else [o for o in args.opt.split(",") if o]
+    if [o for o in opts if o not in OPTS]:
+        parser.error(f"--opt takes 'all' or a comma list of {list(OPTS)}")
+    if opts and args.mode != "fp4":
+        parser.error("--opt requires --mode fp4")
     if args.mode == "reference":
         os.environ["TORCH_COMPILE_DISABLE"] = "1"
     import torch
@@ -44,6 +62,11 @@ def main():
         import flash_rt
         options = dict(use_fp4=True, use_fp4_decoder=True, awq_alpha=0.5,
                        encoder_p1_combiner="epilogue_hw_nod", encoder_down_variant=8) if args.mode == "fp4" else {}
+        if args.mode == "fp16":  # non-quantized FP16 kernels, same frontend as fp8
+            options = dict(use_fp16=True, use_fp8=False)
+        for name in opts:
+            options.update(OPTS[name])
+        print(f"opt: {opts or 'baseline'}", flush=True)
         policy = flash_rt.load_model(args.checkpoint, config="pi05", hardware="thor",
                                      framework="torch", num_views=2, use_fa4=True, **options)
         policy.set_prompt(prompt)
@@ -68,7 +91,7 @@ def main():
         run(index % len(observations))
         torch.cuda.synchronize()
         samples.append((time.perf_counter() - start) * 1000)
-    report = dict(mode=args.mode, shape=list(actions.shape), warmup=args.warmup,
+    report = dict(mode=args.mode, opt=opts, shape=list(actions.shape), warmup=args.warmup,
                   iters=args.iters, latency_ms=float(np.median(samples)),
                   p95_ms=float(np.percentile(samples, 95)))
     passed = True

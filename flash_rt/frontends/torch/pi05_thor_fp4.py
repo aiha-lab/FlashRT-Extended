@@ -1551,6 +1551,12 @@ class Pi05TorchFrontendThorFP4Optimized(Pi05TorchFrontendThor):
         use_fp4_encoder_attn_qkv: bool = False,
         use_fp4_siglip_ffn: bool = False,
         fp4_siglip_layers: Iterable[int] = None,
+        siglip_l2_touch_fork: int = 0,
+        siglip_attn: str = "fa4",
+        encoder_l2_touch_pace: int = 12288,
+        encoder_l2_touch_depth: int = 16,
+        decoder_l2_touch_pace: int = 12288,
+        decoder_l2_touch_depth: int = 16,
     ):
         global fvk_optimized, fp4_optimized
         from flash_rt.models.pi05.thor_kernels import (
@@ -1660,7 +1666,13 @@ class Pi05TorchFrontendThorFP4Optimized(Pi05TorchFrontendThor):
         self.siglip_l2_touch_mask = 5
         self.siglip_l2_touch_hint = 4
         self.siglip_l2_touch_threads = 128
-        self.siglip_l2_touch_fork = 0
+        # 0 = fork the vision L2 prefetch after the QKV GEMM, 1 = after the O GEMM.
+        self.siglip_l2_touch_fork = int(siglip_l2_touch_fork)
+        if siglip_attn not in ("fa4", "cudnn"):
+            raise ValueError(
+                f"siglip_attn must be 'fa4' or 'cudnn', got {siglip_attn!r}")
+        # Read by the base frontend when it builds the attention backend.
+        self.siglip_attn = siglip_attn
         self.siglip_l2_touch_pace = 12288
         self.decoder_l2_persist = 0
         self.decoder_l2_persist_mb = 16
@@ -1685,8 +1697,8 @@ class Pi05TorchFrontendThorFP4Optimized(Pi05TorchFrontendThor):
         self.decoder_seq_variant = 0
         self.decoder_l2_touch = 2
         self.decoder_l2_touch_hint = 2
-        self.decoder_l2_touch_depth = 16
-        self.decoder_l2_touch_pace = 12288
+        self.decoder_l2_touch_depth = int(decoder_l2_touch_depth)
+        self.decoder_l2_touch_pace = int(decoder_l2_touch_pace)
         self.decoder_l2_touch_ahead = 1
         self.decoder_l2_touch_threads = 256
         self.decoder_l2_touch_kv = 0
@@ -1699,6 +1711,8 @@ class Pi05TorchFrontendThorFP4Optimized(Pi05TorchFrontendThor):
         self.encoder_l2_touch_fork = 2
         self.encoder_l2_touch_hint = 4
         self.encoder_l2_touch_threads = 128
+        self.encoder_l2_touch_depth = int(encoder_l2_touch_depth)
+        self.encoder_l2_touch_pace = int(encoder_l2_touch_pace)
         self._decoder_l2_touch_sink = None
         rc = fp4_optimized.pi05_l2_touch_init()
         if rc != 0:
@@ -2739,7 +2753,7 @@ class Pi05TorchFrontendThorFP4Optimized(Pi05TorchFrontendThor):
                     "sig_l2_touch_depth": 16,
                     "sig_l2_touch_pace": 12288,
                     "sig_l2_touch_threads": 128,
-                    "sig_l2_touch_fork": 0,
+                    "sig_l2_touch_fork": self.siglip_l2_touch_fork,
                     "sig_l2_touch_sink": self._decoder_l2_touch_sink.data_ptr(),
                 }
             )
@@ -3371,8 +3385,8 @@ class Pi05TorchFrontendThorFP4Optimized(Pi05TorchFrontendThor):
             "enc_l2_touch_fork": 2,
             "enc_l2_touch_hint": 4,
             "enc_l2_touch_threads": 128,
-            "enc_l2_touch_depth": 16,
-            "enc_l2_touch_pace": 12288,
+            "enc_l2_touch_depth": self.encoder_l2_touch_depth,
+            "enc_l2_touch_pace": self.encoder_l2_touch_pace,
         }
         ae_bufs = {
             "noise": self._g_noise.data_ptr(),
@@ -3522,8 +3536,8 @@ class Pi05TorchFrontendThorFP4Optimized(Pi05TorchFrontendThor):
             ae_dims["dec_seq_variant"] = 0
             ae_dims["dec_l2_touch"] = 2
             ae_dims["dec_l2_touch_hint"] = 2
-            ae_dims["dec_l2_touch_depth"] = 16
-            ae_dims["dec_l2_touch_pace"] = 12288
+            ae_dims["dec_l2_touch_depth"] = self.decoder_l2_touch_depth
+            ae_dims["dec_l2_touch_pace"] = self.decoder_l2_touch_pace
             ae_dims["dec_l2_touch_ahead"] = 1
             ae_dims["dec_l2_touch_threads"] = 256
             ae_dims["dec_l2_touch_kv"] = 0

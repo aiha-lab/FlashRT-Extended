@@ -1148,6 +1148,7 @@ class Pi05TorchFrontendThor:
                 "scale":        attn_scale,
             },
             use_fa4=self.use_fa4,
+            siglip_cudnn=getattr(self, "siglip_attn", "fa4") == "cudnn",
         )
         self._attn.set_fixed_shape(fixed_shape)
         if fixed_shape:
