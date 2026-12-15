@@ -84,7 +84,8 @@ def main():
             policy.calibrate(flash_observations, percentile=99.9, verbose=False)
 
         def run(index):
-            return policy.infer(observations[index])["actions"]
+            # The Thor frontend returns all model action dims; LIBERO uses the first 7.
+            return policy.infer(observations[index])["actions"][:, :7]
 
     for index in range(args.warmup):
         run(index % len(observations))
